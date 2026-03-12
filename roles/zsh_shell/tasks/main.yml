@@ -1,0 +1,196 @@
+---
+- name: Validate supported package manager
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.pkg_mgr in zsh_supported_package_managers
+    fail_msg: >-
+      Unsupported package manager '{{ ansible_facts.pkg_mgr }}'.
+      This role supports apt, dnf, yum, pacman and xbps.
+    success_msg: "Package manager '{{ ansible_facts.pkg_mgr }}' is supported."
+
+- name: Validate zsh_users variable
+  ansible.builtin.assert:
+    that:
+      - zsh_users is iterable
+      - zsh_users is not string
+      - zsh_users | length > 0
+      - zsh_users | map('string') | list | length == zsh_users | length
+    fail_msg: "Set zsh_users to a non-empty list of usernames."
+
+- name: Validate zsh-autosuggestions install method
+  ansible.builtin.assert:
+    that:
+      - zsh_autosuggestions_install_method in ['git', 'package']
+    fail_msg: "zsh_autosuggestions_install_method must be either 'git' or 'package'."
+  when: zsh_install_autosuggestions | bool
+
+- name: Install zsh package
+  ansible.builtin.package:
+    name: zsh
+    state: present
+
+- name: Build zsh-autosuggestions package settings
+  ansible.builtin.set_fact:
+    zsh_autosuggestions_package_settings: "{{ zsh_autosuggestions_package_map[ansible_facts.pkg_mgr] | default({}) }}"
+  when:
+    - zsh_install_autosuggestions | bool
+    - zsh_autosuggestions_install_method == 'package'
+
+- name: Validate zsh-autosuggestions package settings
+  ansible.builtin.assert:
+    that:
+      - zsh_autosuggestions_package_settings.name is defined
+      - zsh_autosuggestions_package_settings.source is defined
+    fail_msg: >-
+      Define zsh_autosuggestions_package_map['{{ ansible_facts.pkg_mgr }}']
+      with package name and source path for package installation mode.
+  when:
+    - zsh_install_autosuggestions | bool
+    - zsh_autosuggestions_install_method == 'package'
+
+- name: Set effective zsh-autosuggestions source path
+  ansible.builtin.set_fact:
+    zsh_autosuggestions_source_path: >-
+      {{
+        zsh_autosuggestions_git_path
+        ~ '/zsh-autosuggestions.zsh'
+        if zsh_autosuggestions_install_method == 'git'
+        else zsh_autosuggestions_package_settings.source
+      }}
+  when: zsh_install_autosuggestions | bool
+
+- name: Install git package for plugin deployment
+  ansible.builtin.package:
+    name: git
+    state: present
+  when:
+    - zsh_install_autosuggestions | bool
+    - zsh_autosuggestions_install_method == 'git'
+
+- name: Install zsh-autosuggestions package
+  ansible.builtin.package:
+    name: "{{ zsh_autosuggestions_package_settings.name }}"
+    state: present
+  when:
+    - zsh_install_autosuggestions | bool
+    - zsh_autosuggestions_install_method == 'package'
+
+- name: Resolve zsh binary path
+  ansible.builtin.command: which zsh
+  register: zsh_binary
+  changed_when: false
+
+- name: Check whether target users exist
+  ansible.builtin.command: getent passwd {{ item }}
+  loop: "{{ zsh_users }}"
+  register: zsh_user_checks
+  changed_when: false
+  failed_when: false
+
+- name: Build list of missing users
+  ansible.builtin.set_fact:
+    zsh_missing_users: >-
+      {{
+        zsh_user_checks.results
+        | selectattr('rc', 'ne', 0)
+        | map(attribute='item')
+        | list
+      }}
+
+- name: Fail when required users are missing
+  ansible.builtin.assert:
+    that:
+      - zsh_missing_users | length == 0
+    fail_msg: >-
+      The following users do not exist on the target host:
+      {{ zsh_missing_users | join(', ') }}
+  when: zsh_fail_on_missing_users | bool
+
+- name: Rebuild existing user data with usernames and home directories
+  ansible.builtin.set_fact:
+    zsh_existing_user_data: "{{ zsh_existing_user_data_rebuilt }}"
+  vars:
+    zsh_existing_user_data_rebuilt: >-
+      {%- set users = [] -%}
+      {%- for result in zsh_user_checks.results if result.rc == 0 -%}
+      {%- set _ = users.append({
+            'name': result.item,
+            'home': result.stdout.split(':')[5]
+          }) -%}
+      {%- endfor -%}
+      {{ users }}
+
+- name: Clone zsh-autosuggestions plugin
+  ansible.builtin.git:
+    repo: "{{ zsh_autosuggestions_repo }}"
+    dest: "{{ zsh_autosuggestions_git_path }}"
+    version: "{{ zsh_autosuggestions_version }}"
+    update: true
+  when:
+    - zsh_install_autosuggestions | bool
+    - zsh_autosuggestions_install_method == 'git'
+
+- name: Set zsh as the login shell for existing users
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    shell: "{{ zsh_binary.stdout }}"
+  loop: "{{ zsh_existing_user_data }}"
+
+- name: Configure base user zshrc
+  ansible.builtin.blockinfile:
+    path: "{{ item.home }}/.zshrc"
+    create: true
+    mode: "0644"
+    marker: "# {mark} ANSIBLE MANAGED ZSH BASE CONFIG"
+    block: |
+      autoload -U colors && colors
+      setopt PROMPT_SUBST
+
+      PROMPT='%(!.%F{red}.%F{green})%n@%m%f:%B%F{yellow}%~%b%f %F{magenta}$(virtualenv_prompt)%f%F{cyan}$(git_branch)%f$ '
+
+      export CLICOLOR=1
+      if command -v dircolors >/dev/null 2>&1; then
+        eval "$(dircolors -b)"
+      fi
+
+      alias ls='ls --color=auto'
+      alias ll='ls -lah'
+      alias lt='ls -lth'
+      alias lat='ls -lath'
+
+      # git
+      git_branch() {
+        local branch
+        branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+        if [[ -n $branch && $branch != "HEAD" ]]; then
+          echo "($branch)"
+        fi
+      }
+
+      # venv
+      export VIRTUAL_ENV_DISABLE_PROMPT=1
+      virtualenv_prompt() {
+        if [[ -n "$VIRTUAL_ENV" ]]; then
+          echo "(${VIRTUAL_ENV:t})"
+        fi
+      }
+
+      # Default editor is Nano
+      export EDITOR='/usr/bin/nano'
+
+  become: true
+  become_user: "{{ item.name }}"
+  loop: "{{ zsh_existing_user_data }}"
+
+- name: Configure zsh-autosuggestions in user zshrc
+  ansible.builtin.blockinfile:
+    path: "{{ item.home }}/.zshrc"
+    create: true
+    mode: "0644"
+    marker: "# {mark} ANSIBLE MANAGED ZSH AUTOSUGGESTIONS"
+    block: |
+      source {{ zsh_autosuggestions_source_path }}
+  become: true
+  become_user: "{{ item.name }}"
+  loop: "{{ zsh_existing_user_data }}"
+  when: zsh_install_autosuggestions | bool

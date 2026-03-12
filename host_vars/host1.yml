@@ -1,0 +1,14 @@
+---
+# Users whose login shell should be switched to zsh on host1.
+zsh_users:
+  - root
+  - deploy
+
+# If true, the role will fail when at least one user from zsh_users
+# does not exist on the target host.
+zsh_fail_on_missing_users: true
+
+# Autosuggestions plugin install mode:
+# - git: clone from GitHub into a common path
+# - package: install distro package and use distro-specific source path
+zsh_autosuggestions_install_method: git

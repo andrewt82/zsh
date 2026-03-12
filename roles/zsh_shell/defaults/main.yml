@@ -1,0 +1,30 @@
+---
+zsh_users: []
+zsh_fail_on_missing_users: true
+zsh_install_autosuggestions: true
+zsh_autosuggestions_install_method: git
+zsh_autosuggestions_repo: https://github.com/zsh-users/zsh-autosuggestions.git
+zsh_autosuggestions_version: master
+zsh_autosuggestions_git_path: /usr/local/share/zsh-autosuggestions
+zsh_autosuggestions_package_map:
+  apt:
+    name: zsh-autosuggestions
+    source: /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+  dnf:
+    name: zsh-autosuggestions
+    source: /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+  yum:
+    name: zsh-autosuggestions
+    source: /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+  pacman:
+    name: zsh-autosuggestions
+    source: /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+  xbps:
+    name: zsh-autosuggestions
+    source: /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+zsh_supported_package_managers:
+  - apt
+  - dnf
+  - yum
+  - pacman
+  - xbps

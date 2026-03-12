@@ -1,0 +1,12 @@
+.DS_Store
+Thumbs.db
+.venv
+*.pyc
+*.pyo
+*.whl
+.trae
+.ansible
+host_vars/arch.yml
+host_vars/gw.yml
+hosts.ini
+install_zsh.yml
